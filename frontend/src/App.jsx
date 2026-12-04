@@ -17,6 +17,7 @@ import {
   Star,
   Menu,
   X,
+  FileSpreadsheet,
 } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -32,6 +33,7 @@ import {
   CartesianGrid,
 } from "recharts";
 import "./App.css";
+import BulkReviewAnalysis from "./BulkReviewAnalysis";
 
 const API = axios.create({
   baseURL: "http://127.0.0.1:8000",
@@ -41,6 +43,7 @@ const API = axios.create({
 const navigation = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
   { id: "analyzer", label: "Sentiment Analyzer", icon: ScanSearch },
+  { id: "bulk", label: "Bulk Review Analysis", icon: FileSpreadsheet },
   { id: "analytics", label: "Review Analytics", icon: ChartNoAxesCombined },
   { id: "performance", label: "Model Performance", icon: BrainCircuit },
 ];
@@ -623,6 +626,7 @@ function App() {
   const pageTitles = {
     overview: "Overview",
     analyzer: "Sentiment Analyzer",
+    bulk: "Bulk Review Analysis",
     analytics: "Review Analytics",
     performance: "Model Performance",
   };
@@ -736,6 +740,7 @@ function App() {
         <div className="page-content">
           {activePage === "overview" && renderOverview()}
           {activePage === "analyzer" && renderAnalyzer()}
+          {activePage === "bulk" && <BulkReviewAnalysis api={API} />}
           {activePage === "analytics" && renderAnalytics()}
           {activePage === "performance" && renderPerformance()}
         </div>
