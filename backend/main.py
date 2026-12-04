@@ -9,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from backend.preprocessing import clean_text
+from backend.bulk_routes import create_bulk_router
 
 
 # --------------------------------------------------
@@ -173,3 +174,10 @@ def model_performance():
         "f1_score": 88.21,
         "test_samples": 2000
     }
+
+
+# --------------------------------------------------
+# 11. BULK REVIEW ANALYSIS ROUTER
+# --------------------------------------------------
+
+app.include_router(create_bulk_router(model, tfidf))

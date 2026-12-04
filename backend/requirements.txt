@@ -1,7 +1,12 @@
-
 fastapi
 uvicorn[standard]
 scikit-learn
 joblib
 numpy
+pandas
 pydantic
+python-multipart
+openpyxl
+pymupdf
+rapidocr-onnxruntime
+reportlab
