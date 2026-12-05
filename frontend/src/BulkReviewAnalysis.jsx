@@ -65,7 +65,7 @@ function getStageBadgeClass(status) {
   return "pending";
 }
 
-export default function BulkReviewAnalysis({ api }) {
+export default function BulkReviewAnalysis({ api, onBulkAnalysisComplete }) {
   const fileInputRef = useRef(null);
 
   // Step 1: Upload state
@@ -259,11 +259,11 @@ export default function BulkReviewAnalysis({ api }) {
     setCurrentPage(1);
 
     setStages((prev) =>
-      prev.map((s) =>
-        s.id === "sentiment_prediction" || s.id === "report_generation"
-          ? { ...s, status: "Processing" }
-          : s
-      )
+      prev.map((s) => {
+        if (s.id === "sentiment_prediction") return { ...s, status: "Processing" };
+        if (s.id === "report_generation") return { ...s, status: "Pending" };
+        return s;
+      })
     );
 
     try {
@@ -288,10 +288,15 @@ export default function BulkReviewAnalysis({ api }) {
       setAnalysisResult(res.data);
       setStages(res.data.stages || []);
       setSelectedProductName("ALL");
+      if (onBulkAnalysisComplete) {
+        onBulkAnalysisComplete(res.data);
+      }
     } catch (err) {
       setStages((prev) =>
         prev.map((s) =>
-          s.status === "Processing" ? { ...s, status: "Failed" } : s
+          s.status === "Processing" || s.id === "report_generation"
+            ? { ...s, status: "Failed" }
+            : s
         )
       );
       setError(
@@ -958,16 +963,16 @@ export default function BulkReviewAnalysis({ api }) {
             </div>
           </div>
 
-          <div className="stats-grid">
+          <div className="stats-grid bulk-kpi-5">
             <div className="stat-card">
               <div className="stat-icon blue">
                 <Package />
               </div>
-              <div className="stat-label">Products Identified</div>
-              <div className="stat-value">{dashboard.identified_products}</div>
+              <div className="stat-label">Total Reviews</div>
+              <div className="stat-value">{dashboard.total_extracted_reviews}</div>
               <div className="stat-note">
-                {dashboard.products_with_prices} with price &bull;{" "}
-                {dashboard.products_with_ratings} with rating
+                {dashboard.identified_products} product(s) &bull;{" "}
+                {dashboard.products_with_prices} priced
               </div>
             </div>
 
@@ -975,11 +980,10 @@ export default function BulkReviewAnalysis({ api }) {
               <div className="stat-icon purple">
                 <MessageSquare />
               </div>
-              <div className="stat-label">Reviews Analysed</div>
+              <div className="stat-label">Successfully Predicted</div>
               <div className="stat-value">{dashboard.valid_reviews}</div>
               <div className="stat-note">
-                {dashboard.total_extracted_reviews} total &bull; {skippedTotal}{" "}
-                skipped
+                {dashboard.products_with_ratings} product(s) with ratings
               </div>
             </div>
 
@@ -989,7 +993,11 @@ export default function BulkReviewAnalysis({ api }) {
               </div>
               <div className="stat-label">Positive Reviews</div>
               <div className="stat-value">{dashboard.total_positive}</div>
-              <div className="stat-note">ML sentiment prediction</div>
+              <div className="stat-note">
+                {dashboard.valid_reviews > 0
+                  ? `${((dashboard.total_positive / dashboard.valid_reviews) * 100).toFixed(1)}% of predicted`
+                  : "0%"}
+              </div>
             </div>
 
             <div className="stat-card">
@@ -998,7 +1006,20 @@ export default function BulkReviewAnalysis({ api }) {
               </div>
               <div className="stat-label">Negative Reviews</div>
               <div className="stat-value">{dashboard.total_negative}</div>
-              <div className="stat-note">ML sentiment prediction</div>
+              <div className="stat-note">
+                {dashboard.valid_reviews > 0
+                  ? `${((dashboard.total_negative / dashboard.valid_reviews) * 100).toFixed(1)}% of predicted`
+                  : "0%"}
+              </div>
+            </div>
+
+            <div className="stat-card">
+              <div className="stat-icon blue">
+                <AlertTriangle />
+              </div>
+              <div className="stat-label">Skipped Reviews</div>
+              <div className="stat-value">{skippedTotal}</div>
+              <div className="stat-note">Empty, URL-only, or invalid</div>
             </div>
           </div>
 
@@ -1246,10 +1267,11 @@ export default function BulkReviewAnalysis({ api }) {
                 <thead>
                   <tr>
                     <th>#</th>
-                    <th>Product</th>
-                    <th>Original Review</th>
-                    <th>Preprocessed Review</th>
-                    <th>Sentiment</th>
+                    <th>ProductName</th>
+                    <th>ProductPrice</th>
+                    <th>ProductRating</th>
+                    <th>ProductReview</th>
+                    <th>PredictedSentiment</th>
                     <th>Confidence</th>
                     <th>Status</th>
                   </tr>
@@ -1260,11 +1282,14 @@ export default function BulkReviewAnalysis({ api }) {
                       <tr key={row.row_index}>
                         <td>{row.row_index}</td>
                         <td>{row.product_name}</td>
+                        <td>
+                          {row.price && row.price !== "Not available in uploaded file" && row.currency && row.currency !== "Not available in uploaded file"
+                            ? `${row.price} (${row.currency})`
+                            : row.price || "Not available in uploaded file"}
+                        </td>
+                        <td>{row.rating_raw || "Not available in uploaded file"}</td>
                         <td className="review-text-cell">
                           {row.original_review || "—"}
-                        </td>
-                        <td className="review-text-cell muted">
-                          {row.cleaned_review || "—"}
                         </td>
                         <td>
                           {row.predicted_sentiment ? (
@@ -1295,7 +1320,7 @@ export default function BulkReviewAnalysis({ api }) {
                     ))
                   ) : (
                     <tr>
-                      <td colSpan={7} className="empty-table-row">
+                      <td colSpan={8} className="empty-table-row">
                         No records match your current filters.
                       </td>
                     </tr>

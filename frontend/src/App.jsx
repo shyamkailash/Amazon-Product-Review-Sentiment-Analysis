@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import axios from "axios";
 import {
   LayoutDashboard,
@@ -58,6 +58,30 @@ function App() {
   const [apiStatus, setApiStatus] = useState("checking");
   const [metrics, setMetrics] = useState(null);
   const [error, setError] = useState("");
+  const processedBulkIdsRef = useRef(new Set());
+
+  function handleBulkAnalysisComplete(analysisResult) {
+    if (!analysisResult?.analysis_id || !analysisResult?.reviews) return;
+    if (processedBulkIdsRef.current.has(analysisResult.analysis_id)) return;
+    processedBulkIdsRef.current.add(analysisResult.analysis_id);
+
+    const timestamp = new Date().toLocaleTimeString();
+    const analyzedItems = analysisResult.reviews
+      .filter((r) => r.status === "Analyzed" && r.predicted_sentiment)
+      .map((r) => ({
+        original_review: r.original_review,
+        cleaned_review: r.cleaned_review,
+        sentiment: r.predicted_sentiment,
+        sentiment_label: r.sentiment_label,
+        confidence: r.confidence,
+        id: `${analysisResult.analysis_id}-${r.row_index}`,
+        createdAt: timestamp,
+      }));
+
+    if (analyzedItems.length > 0) {
+      setHistory((previous) => [...analyzedItems, ...previous]);
+    }
+  }
 
   useEffect(() => {
     checkBackend();
@@ -740,7 +764,12 @@ function App() {
         <div className="page-content">
           {activePage === "overview" && renderOverview()}
           {activePage === "analyzer" && renderAnalyzer()}
-          {activePage === "bulk" && <BulkReviewAnalysis api={API} />}
+          {activePage === "bulk" && (
+            <BulkReviewAnalysis
+              api={API}
+              onBulkAnalysisComplete={handleBulkAnalysisComplete}
+            />
+          )}
           {activePage === "analytics" && renderAnalytics()}
           {activePage === "performance" && renderPerformance()}
         </div>

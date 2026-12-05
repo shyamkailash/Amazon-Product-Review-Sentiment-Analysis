@@ -63,7 +63,7 @@ def create_agent_router(model: Any, tfidf: Any) -> APIRouter:
     @router.post("/analyze")
     def agent_analyze(request: AgentAnalyzeRequest):
         try:
-            return execute_product_intelligence_pipeline(
+            res = execute_product_intelligence_pipeline(
                 upload_id=request.upload_id,
                 model=model,
                 tfidf=tfidf,
@@ -76,6 +76,11 @@ def create_agent_router(model: Any, tfidf: Any) -> APIRouter:
                 edited_products=request.edited_products,
                 edited_reviews=request.edited_reviews,
             )
+            lean_reviews = [
+                {k: v for k, v in r.items() if k != "original_data"}
+                for r in res["reviews"]
+            ]
+            return {**res, "reviews": lean_reviews}
         except ValueError as err:
             raise HTTPException(status_code=400, detail=str(err))
         except Exception as err:
