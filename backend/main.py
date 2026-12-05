@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from backend.preprocessing import clean_text
 from backend.bulk_routes import create_bulk_router
+from backend.agent_routes import create_agent_router
 
 
 # --------------------------------------------------
@@ -181,3 +182,4 @@ def model_performance():
 # --------------------------------------------------
 
 app.include_router(create_bulk_router(model, tfidf))
+app.include_router(create_agent_router(model, tfidf))
