@@ -239,24 +239,42 @@ def detect_review_columns(df: pd.DataFrame) -> Tuple[Optional[str], bool, List[D
         non_empty = non_null[non_null != ""]
         non_empty_ratio = len(non_empty) / max(len(df), 1)
 
-        avg_len = float(non_empty.str.len().mean()) if len(non_empty) > 0 else 0.0
-        # Check if values look mostly numeric
+        sample = non_empty.head(200)
+        avg_len = float(sample.str.len().mean()) if len(sample) > 0 else 0.0
+        # Check if values look mostly numeric or URLs
         numeric_ratio = 0.0
-        if len(non_empty) > 0:
-            numeric_like = non_empty.str.fullmatch(r"[\d.,+\-\s]+").sum()
-            numeric_ratio = numeric_like / len(non_empty)
+        url_ratio = 0.0
+        if len(sample) > 0:
+            numeric_like = sample.str.fullmatch(r"[\d.,+\-\s]+").sum()
+            numeric_ratio = numeric_like / len(sample)
+            url_like = sample.str.contains(r"^\s*(?:https?://|www\.)", case=False, regex=True).sum()
+            url_ratio = url_like / len(sample)
 
         col_lower = col.lower().strip()
-        name_score = 0.0
-        for idx, kw in enumerate(REVIEW_COLUMN_KEYWORDS):
-            if col_lower == kw:
-                name_score = 100.0 - idx * 2
-                break
-            if kw in col_lower:
-                name_score = max(name_score, 70.0 - idx * 2)
+        leaf = col_lower.split(".")[-1]
+        is_excluded_col = any(
+            bad in col_lower
+            for bad in ("url", "link", "href", "image", "asin", "sku", "date", "time", "user", "city", "province", "sourceurl", "do_recommend")
+        ) or url_ratio > 0.3
 
-        text_score = min(avg_len, 120.0) * 0.5 * non_empty_ratio * (1.0 - numeric_ratio)
-        total_score = name_score + text_score
+        if is_excluded_col:
+            total_score = 0.0
+        else:
+            name_score = 0.0
+            if col_lower in ("reviews.text", "review.text", "review_text", "reviewtext"):
+                name_score = 110.0
+            elif leaf in ("text", "review", "reviews", "comment", "comments", "feedback", "body", "content"):
+                name_score = 92.0
+            else:
+                for idx, kw in enumerate(REVIEW_COLUMN_KEYWORDS):
+                    if col_lower == kw:
+                        name_score = 100.0 - idx * 2
+                        break
+                    if kw in col_lower:
+                        name_score = max(name_score, 70.0 - idx * 2)
+
+            text_score = min(avg_len, 120.0) * 0.5 * non_empty_ratio * (1.0 - numeric_ratio) * (1.0 - url_ratio)
+            total_score = name_score + text_score
 
         scores.append((total_score, col))
         column_stats.append(

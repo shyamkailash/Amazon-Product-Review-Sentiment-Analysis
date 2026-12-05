@@ -201,6 +201,145 @@ def prepare_agent_upload(filename: str, ext: str, content: bytes) -> Dict[str, A
     }
 
 
+def build_agent_preview(
+    upload_id: str,
+    review_column: Optional[str] = None,
+    product_column: Optional[str] = None,
+    product_id_column: Optional[str] = None,
+    description_column: Optional[str] = None,
+    price_column: Optional[str] = None,
+    rating_column: Optional[str] = None,
+    edited_products: Optional[List[Dict[str, Any]]] = None,
+    edited_reviews: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """
+    Run Product, Review, Price, and Rating extraction agents (without ML prediction)
+    to produce the structured 6-column verification table:
+    ProductName, ProductPrice, ProductRating, ProductReview, SourceReference, ExtractionStatus.
+    """
+    stored = agent_upload_store.get(upload_id)
+    if not stored:
+        raise ValueError("Upload session expired or not found. Please upload the file again.")
+
+    filename = stored["filename"]
+    file_type = stored["file_type"]
+    stages = _init_stages("Completed")
+    structured_rows: List[Dict[str, Any]] = []
+    products_seen = set()
+    valid_count = 0
+    skipped_count = 0
+
+    if file_type == "csv":
+        df = stored["df"]
+        if not review_column or review_column not in df.columns:
+            raise ValueError("Please select a valid review text column.")
+
+        row_products = identify_products_from_csv(
+            df, filename, product_column=product_column,
+            product_id_column=product_id_column, description_column=description_column,
+        )
+        extracted_reviews = extract_reviews_from_csv(df, review_column, filename)
+        price_col_map = detect_csv_price_columns(df)
+        if price_column and price_column in df.columns:
+            price_col_map["price_column"] = price_column
+        has_rating_col = bool(rating_column and rating_column in df.columns)
+
+        for idx, (_, row) in enumerate(df.iterrows()):
+            prod_info = row_products[idx]
+            rev_info = extracted_reviews[idx]
+            price_info = extract_price_from_csv_row(row, price_col_map)
+            rating_info = (
+                parse_rating_value(_safe_cell_value(row[rating_column]))
+                if has_rating_col
+                else {"raw": NOT_AVAILABLE, "numeric": None, "extraction_status": "Not available"}
+            )
+
+            pname = prod_info["product_name"]
+            products_seen.add(pname)
+            is_valid = rev_info["record_status"] == "Valid"
+            if is_valid:
+                valid_count += 1
+            else:
+                skipped_count += 1
+
+            price_display = (
+                f"{price_info['price']} ({price_info['currency']})"
+                if price_info["price"] != NOT_AVAILABLE and price_info["currency"] != NOT_AVAILABLE
+                else price_info["price"]
+            )
+            ext_status = "Extracted successfully" if is_valid else rev_info["record_status"]
+
+            structured_rows.append(
+                {
+                    "row_index": idx + 1,
+                    "ProductName": pname,
+                    "ProductPrice": price_display,
+                    "ProductRating": rating_info["raw"],
+                    "ProductReview": rev_info["original_review"] or NOT_AVAILABLE,
+                    "SourceReference": f"{filename} • Row {idx + 1} ({review_column})",
+                    "ExtractionStatus": ext_status,
+                    "is_valid": is_valid,
+                }
+            )
+    else:
+        prod_source = edited_products if edited_products is not None else stored["preview_products"]
+        rev_source = edited_reviews if edited_reviews is not None else stored["extracted_reviews"]
+        sec_map = {p.get("section_index", i): p for i, p in enumerate(prod_source)}
+
+        for idx, r in enumerate(rev_source, start=1):
+            sec = sec_map.get(r.get("section_index", 0), {})
+            pname = (r.get("product_name") or sec.get("product_name") or UNKNOWN_PRODUCT_LABEL).strip()
+            products_seen.add(pname)
+            price_val = (sec.get("price") or NOT_AVAILABLE).strip()
+            curr_val = (sec.get("currency") or NOT_AVAILABLE).strip()
+            price_display = (
+                f"{price_val} ({curr_val})"
+                if price_val != NOT_AVAILABLE and curr_val != NOT_AVAILABLE
+                else price_val
+            )
+            rating_val = (sec.get("rating") or NOT_AVAILABLE).strip()
+            rev_text = (r.get("original_review") or r.get("text") or "").strip()
+            cleaned = clean_text(rev_text) if rev_text else ""
+            is_valid = bool(cleaned)
+            if is_valid:
+                valid_count += 1
+            else:
+                skipped_count += 1
+            page_num = r.get("source", {}).get("page", 1)
+
+            structured_rows.append(
+                {
+                    "row_index": idx,
+                    "ProductName": pname,
+                    "ProductPrice": price_display,
+                    "ProductRating": rating_val,
+                    "ProductReview": rev_text or NOT_AVAILABLE,
+                    "SourceReference": f"{filename} • Page {page_num}",
+                    "ExtractionStatus": "Extracted successfully" if is_valid else "Skipped (No Usable Text)",
+                    "is_valid": is_valid,
+                }
+            )
+
+    _set_stage(stages, "product_identification", "Completed")
+    _set_stage(stages, "review_extraction", "Completed" if valid_count > 0 else "Partially completed")
+    _set_stage(stages, "price_extraction", "Completed")
+    _set_stage(stages, "rating_extraction", "Completed")
+
+    return {
+        "upload_id": upload_id,
+        "filename": filename,
+        "file_type": file_type,
+        "stages": stages,
+        "counts": {
+            "total_records": len(structured_rows),
+            "products_identified": len(products_seen),
+            "valid_reviews": valid_count,
+            "skipped_reviews": skipped_count,
+        },
+        "structured_rows": structured_rows,
+    }
+
+
 def execute_product_intelligence_pipeline(
     upload_id: str,
     model: Any,

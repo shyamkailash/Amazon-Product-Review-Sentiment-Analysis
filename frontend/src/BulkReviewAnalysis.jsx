@@ -8,13 +8,17 @@ import {
   LoaderCircle,
   AlertCircle,
   CheckCircle2,
+  Clock,
+  AlertTriangle,
   Download,
   Search,
   ChevronLeft,
   ChevronRight,
   Plus,
-  Info,
-  BarChart3,
+  Bot,
+  Package,
+  Tag,
+  Star,
   MessageSquare,
   TrendingUp,
   TrendingDown,
@@ -35,7 +39,7 @@ import {
 } from "recharts";
 import "./BulkReviewAnalysis.css";
 
-const ALLOWED_EXTENSIONS = [".csv", ".xlsx", ".pdf"];
+const ALLOWED_EXTENSIONS = [".csv", ".pdf"];
 const MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024;
 const PAGE_SIZE = 25;
 const SENTIMENT_COLORS = ["#16a37a", "#ef6262"];
@@ -52,68 +56,102 @@ function getFileExtension(name) {
   return idx >= 0 ? name.slice(idx).toLowerCase() : "";
 }
 
+function getStageBadgeClass(status) {
+  const s = (status || "").toLowerCase();
+  if (s === "completed") return "completed";
+  if (s === "processing") return "processing";
+  if (s === "partially completed") return "partial";
+  if (s === "failed") return "failed";
+  return "pending";
+}
+
 export default function BulkReviewAnalysis({ api }) {
   const fileInputRef = useRef(null);
 
+  // Step 1: Upload state
   const [dragActive, setDragActive] = useState(false);
   const [selectedFile, setSelectedFile] = useState(null);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadData, setUploadData] = useState(null);
 
-  const [selectedColumn, setSelectedColumn] = useState("");
-  const [columnCounts, setColumnCounts] = useState(null);
+  // Step 2: Column mapping (CSV) or editable extraction (PDF)
+  const [colMapping, setColMapping] = useState({
+    review_column: "",
+    product_column: "",
+    product_id_column: "",
+    description_column: "",
+    price_column: "",
+    rating_column: "",
+  });
+  const [editedProducts, setEditedProducts] = useState([]);
   const [editedReviews, setEditedReviews] = useState([]);
 
+  // Step 3 & 4: Agent structured preview state
+  const [stages, setStages] = useState([]);
+  const [extractingPreview, setExtractingPreview] = useState(false);
+  const [structuredPreview, setStructuredPreview] = useState(null);
+  const [previewPage, setPreviewPage] = useState(1);
+
+  // Step 5 & 6: Final ML analysis & results state
   const [analyzing, setAnalyzing] = useState(false);
   const [analysisResult, setAnalysisResult] = useState(null);
-  const [error, setError] = useState("");
-
-  // Results table controls
+  const [selectedProductName, setSelectedProductName] = useState("ALL");
   const [searchQuery, setSearchQuery] = useState("");
   const [sentimentFilter, setSentimentFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
   const [currentPage, setCurrentPage] = useState(1);
   const [downloadingFormat, setDownloadingFormat] = useState("");
+  const [error, setError] = useState("");
 
   function resetAll() {
     setSelectedFile(null);
     setUploading(false);
     setUploadProgress(0);
     setUploadData(null);
-    setSelectedColumn("");
-    setColumnCounts(null);
+    setColMapping({
+      review_column: "",
+      product_column: "",
+      product_id_column: "",
+      description_column: "",
+      price_column: "",
+      rating_column: "",
+    });
+    setEditedProducts([]);
     setEditedReviews([]);
+    setStages([]);
+    setExtractingPreview(false);
+    setStructuredPreview(null);
+    setPreviewPage(1);
     setAnalyzing(false);
     setAnalysisResult(null);
-    setError("");
+    setSelectedProductName("ALL");
     setSearchQuery("");
     setSentimentFilter("all");
     setStatusFilter("all");
     setCurrentPage(1);
-    if (fileInputRef.current) {
-      fileInputRef.current.value = "";
-    }
+    setError("");
+    if (fileInputRef.current) fileInputRef.current.value = "";
   }
 
+  // Step 1: Upload CSV or PDF
   async function handleFileSelected(file) {
     if (!file) return;
     setError("");
+    setStructuredPreview(null);
     setAnalysisResult(null);
 
     const ext = getFileExtension(file.name);
     if (!ALLOWED_EXTENSIONS.includes(ext)) {
       setError(
-        `Unsupported file format "${ext || "unknown"}". Please upload a .csv, .xlsx, or .pdf file.`
+        `Unsupported file format "${ext || "unknown"}". Please upload a .csv or .pdf file.`
       );
       return;
     }
-
     if (file.size === 0) {
       setError("The selected file is empty (0 bytes).");
       return;
     }
-
     if (file.size > MAX_FILE_SIZE_BYTES) {
       setError("File size exceeds the 15 MB limit.");
       return;
@@ -128,15 +166,12 @@ export default function BulkReviewAnalysis({ api }) {
     formData.append("file", file);
 
     try {
-      const response = await api.post("/bulk-upload", formData, {
+      const response = await api.post("/agent/upload", formData, {
         headers: { "Content-Type": "multipart/form-data" },
         timeout: 60000,
-        onUploadProgress: (progressEvent) => {
-          if (progressEvent.total) {
-            const pct = Math.round(
-              (progressEvent.loaded * 100) / progressEvent.total
-            );
-            setUploadProgress(pct);
+        onUploadProgress: (evt) => {
+          if (evt.total) {
+            setUploadProgress(Math.round((evt.loaded * 100) / evt.total));
           }
         },
       });
@@ -144,154 +179,199 @@ export default function BulkReviewAnalysis({ api }) {
       const data = response.data;
       setUploadData(data);
       setUploadProgress(100);
+      setStages(data.stages || []);
 
-      if (data.file_type === "pdf") {
-        setEditedReviews(data.extracted_reviews || []);
-        setColumnCounts(data.summary_counts);
-      } else {
-        setSelectedColumn(data.suggested_column || "");
-        setColumnCounts(data.summary_counts);
+      if (data.file_type === "csv" && data.detected_columns) {
+        const dc = data.detected_columns;
+        setColMapping({
+          review_column: dc.suggested_review_column || "",
+          product_column: dc.suggested_product_column || "",
+          product_id_column: dc.suggested_product_id_column || "",
+          description_column: dc.suggested_description_column || "",
+          price_column: dc.price_column || "",
+          rating_column: dc.rating_column || "",
+        });
+      } else if (data.file_type === "pdf" && data.pdf_preview) {
+        setEditedProducts(data.pdf_preview.products || []);
+        setEditedReviews(data.pdf_preview.reviews || []);
       }
     } catch (err) {
       setSelectedFile(null);
       setUploadData(null);
       setError(
         err.response?.data?.detail ||
-          "Failed to upload or parse the file. Ensure FastAPI is running and the file is valid."
+          "Failed to upload or parse file. Check that FastAPI is running."
       );
     } finally {
       setUploading(false);
     }
   }
 
-  async function handleColumnChange(newCol) {
-    setSelectedColumn(newCol);
-    setError("");
-    if (!uploadData || !newCol) {
-      setColumnCounts(null);
+  // Step 3: Run Product Intelligence Agent -> Step 4 structured preview
+  async function handleRunAgentExtraction() {
+    if (!uploadData || extractingPreview) return;
+    if (uploadData.file_type === "csv" && !colMapping.review_column) {
+      setError("Please select the Review Text column before running the agent.");
       return;
     }
+
+    setExtractingPreview(true);
+    setError("");
+    setAnalysisResult(null);
+    setPreviewPage(1);
 
     try {
-      const res = await api.get(
-        `/bulk-upload/${uploadData.upload_id}/column-stats`,
-        { params: { column: newCol } }
-      );
-      setColumnCounts(res.data.summary_counts);
+      const payload =
+        uploadData.file_type === "csv"
+          ? {
+              upload_id: uploadData.upload_id,
+              review_column: colMapping.review_column,
+              product_column: colMapping.product_column || null,
+              product_id_column: colMapping.product_id_column || null,
+              description_column: colMapping.description_column || null,
+              price_column: colMapping.price_column || null,
+              rating_column: colMapping.rating_column || null,
+            }
+          : {
+              upload_id: uploadData.upload_id,
+              edited_products: editedProducts,
+              edited_reviews: editedReviews,
+            };
+
+      const res = await api.post("/agent/preview", payload, { timeout: 60000 });
+      setStructuredPreview(res.data);
+      setStages(res.data.stages || []);
     } catch (err) {
       setError(
-        err.response?.data?.detail || "Unable to inspect selected column."
+        err.response?.data?.detail ||
+          "Product Intelligence Agent extraction failed."
       );
+    } finally {
+      setExtractingPreview(false);
     }
   }
 
-  function handleReviewTextEdit(index, newText) {
-    setEditedReviews((prev) =>
-      prev.map((item, idx) => (idx === index ? { ...item, text: newText } : item))
-    );
-  }
-
-  function handleDeletePdfReview(index) {
-    setEditedReviews((prev) => prev.filter((_, idx) => idx !== index));
-  }
-
-  function handleAddPdfReview() {
-    setEditedReviews((prev) => [
-      ...prev,
-      {
-        id: prev.length + 1,
-        page: 1,
-        extraction_method: "manual",
-        text: "",
-      },
-    ]);
-  }
-
-  async function handleAnalyze() {
+  // Step 5: Analyse Extracted Reviews (existing clean_text + TF-IDF + Logistic Regression)
+  async function handleAnalyseExtractedReviews() {
     if (!uploadData || analyzing) return;
-
-    if (uploadData.file_type !== "pdf" && !selectedColumn) {
-      setError("Please select the column containing review text.");
-      return;
-    }
-
-    if (uploadData.file_type === "pdf" && editedReviews.length === 0) {
-      setError("Please keep or add at least one review to analyze.");
-      return;
-    }
-
     setAnalyzing(true);
     setError("");
     setCurrentPage(1);
 
+    setStages((prev) =>
+      prev.map((s) =>
+        s.id === "sentiment_prediction" || s.id === "report_generation"
+          ? { ...s, status: "Processing" }
+          : s
+      )
+    );
+
     try {
       const payload =
-        uploadData.file_type === "pdf"
+        uploadData.file_type === "csv"
           ? {
               upload_id: uploadData.upload_id,
-              edited_reviews: editedReviews,
+              review_column: colMapping.review_column,
+              product_column: colMapping.product_column || null,
+              product_id_column: colMapping.product_id_column || null,
+              description_column: colMapping.description_column || null,
+              price_column: colMapping.price_column || null,
+              rating_column: colMapping.rating_column || null,
             }
           : {
               upload_id: uploadData.upload_id,
-              review_column: selectedColumn,
+              edited_products: editedProducts,
+              edited_reviews: editedReviews,
             };
 
-      const response = await api.post("/bulk-analyze", payload, {
-        timeout: 120000,
-      });
-      setAnalysisResult(response.data);
+      const res = await api.post("/agent/analyze", payload, { timeout: 120000 });
+      setAnalysisResult(res.data);
+      setStages(res.data.stages || []);
+      setSelectedProductName("ALL");
     } catch (err) {
+      setStages((prev) =>
+        prev.map((s) =>
+          s.status === "Processing" ? { ...s, status: "Failed" } : s
+        )
+      );
       setError(
         err.response?.data?.detail ||
-          "Bulk analysis failed. Please check the backend connection and try again."
+          "Sentiment analysis failed. Please check the backend connection."
       );
     } finally {
       setAnalyzing(false);
     }
   }
 
+  // Step 7: Download Reports
   async function handleDownload(format) {
     if (!analysisResult || downloadingFormat) return;
     setDownloadingFormat(format);
     setError("");
-
     try {
       const response = await api.get(
-        `/bulk-download/${analysisResult.analysis_id}`,
+        `/agent/download/${analysisResult.analysis_id}`,
         {
           params: { format },
           responseType: "blob",
           timeout: 60000,
         }
       );
-
-      const baseName = analysisResult.filename.replace(/\.[^.]+$/, "");
-      const ext = format === "pdf" ? "pdf" : format === "xlsx" ? "xlsx" : "csv";
-      const suffix = format === "pdf" ? "sentiment_report" : "sentiment_results";
+      const base = analysisResult.filename.replace(/\.[^.]+$/, "");
+      const names = {
+        pdf: `${base}_intelligence_report.pdf`,
+        products_csv: `${base}_product_intelligence.csv`,
+        predictions_csv: `${base}_review_predictions.csv`,
+        xlsx: `${base}_intelligence_report.xlsx`,
+      };
       const url = window.URL.createObjectURL(new Blob([response.data]));
       const link = document.createElement("a");
       link.href = url;
-      link.setAttribute("download", `${baseName}_${suffix}.${ext}`);
+      link.setAttribute("download", names[format] || `${base}_report.${format}`);
       document.body.appendChild(link);
       link.click();
       link.remove();
       window.URL.revokeObjectURL(url);
     } catch {
-      setError(`Failed to download ${format.toUpperCase()} export.`);
+      setError(`Failed to download ${format} report.`);
     } finally {
       setDownloadingFormat("");
     }
   }
 
-  const filteredResults = useMemo(() => {
-    if (!analysisResult?.results) return [];
-    const q = searchQuery.trim().toLowerCase();
+  // Preview pagination
+  const previewRows = structuredPreview?.structured_rows || [];
+  const totalPreviewPages = Math.max(1, Math.ceil(previewRows.length / PAGE_SIZE));
+  const safePreviewPage = Math.min(previewPage, totalPreviewPages);
+  const paginatedPreviewRows = previewRows.slice(
+    (safePreviewPage - 1) * PAGE_SIZE,
+    safePreviewPage * PAGE_SIZE
+  );
 
-    return analysisResult.results.filter((row) => {
+  // Selected product details & filtered results
+  const selectedProduct = useMemo(() => {
+    if (!analysisResult?.products?.length || selectedProductName === "ALL") {
+      return null;
+    }
+    return (
+      analysisResult.products.find(
+        (p) => p.product_name === selectedProductName
+      ) || null
+    );
+  }, [analysisResult, selectedProductName]);
+
+  const filteredResults = useMemo(() => {
+    if (!analysisResult?.reviews) return [];
+    const q = searchQuery.trim().toLowerCase();
+    return analysisResult.reviews.filter((row) => {
+      if (selectedProductName !== "ALL" && row.product_name !== selectedProductName) {
+        return false;
+      }
       if (q) {
-        const matchesOrig = (row.original_review || "").toLowerCase().includes(q);
-        const matchesClean = (row.cleaned_review || "").toLowerCase().includes(q);
-        if (!matchesOrig && !matchesClean) return false;
+        const mOrig = (row.original_review || "").toLowerCase().includes(q);
+        const mClean = (row.cleaned_review || "").toLowerCase().includes(q);
+        const mProd = (row.product_name || "").toLowerCase().includes(q);
+        if (!mOrig && !mClean && !mProd) return false;
       }
       if (sentimentFilter === "positive" && row.predicted_sentiment !== "Positive") {
         return false;
@@ -307,41 +387,46 @@ export default function BulkReviewAnalysis({ api }) {
       }
       return true;
     });
-  }, [analysisResult, searchQuery, sentimentFilter, statusFilter]);
+  }, [analysisResult, selectedProductName, searchQuery, sentimentFilter, statusFilter]);
 
   const totalPages = Math.max(1, Math.ceil(filteredResults.length / PAGE_SIZE));
   const safePage = Math.min(currentPage, totalPages);
-  const paginatedRows = filteredResults.slice(
+  const paginatedResults = filteredResults.slice(
     (safePage - 1) * PAGE_SIZE,
     safePage * PAGE_SIZE
   );
 
-  const summary = analysisResult?.summary;
-  const pieData = summary
+  const dashboard = analysisResult?.dashboard;
+  const skippedTotal = dashboard
+    ? dashboard.total_extracted_reviews - dashboard.valid_reviews
+    : 0;
+
+  const pieData = dashboard
     ? [
-        { name: "Positive", value: summary.positive_count },
-        { name: "Negative", value: summary.negative_count },
+        { name: "Positive", value: dashboard.total_positive },
+        { name: "Negative", value: dashboard.total_negative },
       ].filter((d) => d.value > 0)
     : [];
 
-  const barData = summary
-    ? [
-        { name: "Positive", count: summary.positive_count },
-        { name: "Negative", count: summary.negative_count },
-        { name: "Skipped / Invalid", count: summary.skipped_or_invalid },
-      ]
-    : [];
+  const productBarData = (analysisResult?.products || []).slice(0, 10).map((p) => ({
+    name:
+      p.product_name.length > 18
+        ? `${p.product_name.slice(0, 18)}...`
+        : p.product_name,
+    Positive: p.positive_reviews,
+    Negative: p.negative_reviews,
+  }));
 
   return (
     <div className="bulk-page">
       <div className="welcome-section page-heading">
         <div>
-          <span className="eyebrow">BATCH PROCESSING</span>
+          <span className="eyebrow">BULK & PRODUCT INTELLIGENCE</span>
           <h1>Bulk Review Analysis</h1>
           <p>
-            Upload CSV, Excel, or PDF files containing customer product reviews
-            to run automated sentiment predictions, inspect distributions, and
-            export structured reports.
+            Upload CSV or PDF files, run the integrated Product Intelligence
+            Agent to extract products, prices, ratings, and reviews, and analyse
+            sentiment using the trained ML pipeline.
           </p>
         </div>
       </div>
@@ -353,14 +438,14 @@ export default function BulkReviewAnalysis({ api }) {
         </div>
       )}
 
-      {/* A. File Upload Section */}
+      {/* Step 1: Upload File */}
       <section className="panel bulk-section">
         <div className="panel-heading">
           <div>
-            <h2>1. Upload Review File</h2>
+            <h2>Step 1: Upload Review File</h2>
             <p>
-              Supported formats: CSV (.csv), Excel (.xlsx), and PDF (.pdf —
-              text-based or scanned with OCR). Max 15 MB / 5,000 records.
+              Supported formats: CSV (.csv) and PDF (.pdf — text-based or
+              scanned with OCR). Max 15 MB / 5,000 records.
             </p>
           </div>
           {uploadData && (
@@ -368,7 +453,7 @@ export default function BulkReviewAnalysis({ api }) {
               type="button"
               className="secondary-button"
               onClick={resetAll}
-              disabled={uploading || analyzing}
+              disabled={uploading || extractingPreview || analyzing}
             >
               <Trash2 size={15} />
               Remove File
@@ -377,9 +462,7 @@ export default function BulkReviewAnalysis({ api }) {
         </div>
 
         <div
-          className={`dropzone ${dragActive ? "drag-active" : ""} ${
-            uploading ? "uploading" : ""
-          }`}
+          className={`dropzone ${dragActive ? "drag-active" : ""}`}
           onDragOver={(e) => {
             e.preventDefault();
             setDragActive(true);
@@ -395,7 +478,7 @@ export default function BulkReviewAnalysis({ api }) {
           <input
             ref={fileInputRef}
             type="file"
-            accept=".csv,.xlsx,.pdf"
+            accept=".csv,.pdf"
             className="hidden-file-input"
             onChange={(e) => handleFileSelected(e.target.files?.[0])}
           />
@@ -411,17 +494,17 @@ export default function BulkReviewAnalysis({ api }) {
           <div className="dropzone-text">
             <strong>
               {uploading
-                ? `Uploading & parsing file (${uploadProgress}%)...`
-                : "Drag & drop your review file here"}
+                ? `Uploading & reading file (${uploadProgress}%)...`
+                : "Drag & drop your CSV or PDF file here"}
             </strong>
-            <span>or browse from your computer (.csv, .xlsx, .pdf)</span>
+            <span>or browse from your computer (.csv, .pdf)</span>
           </div>
 
           <button
             type="button"
             className="primary-button"
             onClick={() => fileInputRef.current?.click()}
-            disabled={uploading || analyzing}
+            disabled={uploading || extractingPreview || analyzing}
           >
             <FileSpreadsheet size={16} />
             Browse Files
@@ -446,88 +529,62 @@ export default function BulkReviewAnalysis({ api }) {
                 <span>
                   {formatFileSize(uploadData.file_size_bytes)} &bull;{" "}
                   {uploadData.file_type.toUpperCase()} &bull;{" "}
-                  {uploadData.total_records} records detected
+                  {uploadData.total_records} record(s) found
                 </span>
               </div>
             </div>
-            <span className="subtle-tag">Ready for configuration</span>
+            <span className="subtle-tag">Uploaded — ready for inspection</span>
           </div>
         )}
       </section>
 
-      {/* B. Dataset Preview / PDF Extraction Review */}
+      {/* Step 2 & Step 3: Display Uploaded Dataset + Run Product Intelligence Agent */}
       {uploadData && (
         <section className="panel bulk-section">
           <div className="panel-heading">
             <div>
-              <h2>
-                2.{" "}
-                {uploadData.file_type === "pdf"
-                  ? "Extracted PDF Reviews Preview & Correction"
-                  : "Dataset Preview & Column Selection"}
-              </h2>
+              <h2>Step 2 &amp; 3: Inspect Uploaded Data &amp; Run Product Intelligence Agent</h2>
               <p>
-                {uploadData.file_type === "pdf"
-                  ? `Extracted ${editedReviews.length} review segments across ${uploadData.pdf_info?.page_count || 1} page(s) (${uploadData.pdf_info?.text_pages || 0} text, ${uploadData.pdf_info?.ocr_pages || 0} OCR). You can edit or remove segments before analysis.`
-                  : "Confirm the column containing customer review text. Original columns and row order will be preserved."}
+                {uploadData.file_type === "csv"
+                  ? "Inspect the original CSV records and verify the detected Product, Price, Rating, and Review columns."
+                  : `Extracted ${editedReviews.length} review segment(s) across ${uploadData.pdf_preview?.pdf_info?.page_count || 1} PDF page(s).`}
               </p>
             </div>
           </div>
 
-          {uploadData.file_type !== "pdf" ? (
+          {uploadData.file_type === "csv" ? (
             <>
-              <div className="column-selector-row">
-                <div className="column-select-group">
-                  <label htmlFor="review-column-select">
-                    Review Text Column
-                    {uploadData.ambiguous_column && (
-                      <span className="ambiguous-badge">
-                        Selection needed / ambiguous
-                      </span>
-                    )}
-                  </label>
-                  <select
-                    id="review-column-select"
-                    value={selectedColumn}
-                    onChange={(e) => handleColumnChange(e.target.value)}
-                    disabled={analyzing}
-                  >
-                    <option value="">-- Select review column --</option>
-                    {uploadData.columns.map((col) => (
-                      <option key={col} value={col}>
-                        {col}
-                        {col === uploadData.suggested_column
-                          ? " (Auto-detected)"
-                          : ""}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {columnCounts && (
-                  <div className="preview-counts-grid">
-                    <div className="mini-stat">
-                      <span>Total Rows</span>
-                      <strong>{columnCounts.total_records}</strong>
-                    </div>
-                    <div className="mini-stat good">
-                      <span>Valid Reviews</span>
-                      <strong>{columnCounts.valid_reviews}</strong>
-                    </div>
-                    <div className="mini-stat warn">
-                      <span>Missing / Empty</span>
-                      <strong>{columnCounts.missing_or_empty}</strong>
-                    </div>
-                    <div className="mini-stat warn">
-                      <span>No Usable Text</span>
-                      <strong>{columnCounts.invalid_no_text}</strong>
-                    </div>
-                    <div className="mini-stat">
-                      <span>Duplicates</span>
-                      <strong>{columnCounts.duplicate_reviews}</strong>
-                    </div>
+              <div className="csv-mapping-grid">
+                {[
+                  { key: "review_column", label: "Review Text Column *" },
+                  { key: "product_column", label: "Product Name Column" },
+                  { key: "product_id_column", label: "Product ID / ASIN" },
+                  { key: "description_column", label: "Product Description" },
+                  { key: "price_column", label: "Price Column" },
+                  { key: "rating_column", label: "Customer Rating Column" },
+                ].map((field) => (
+                  <div key={field.key} className="mapping-field">
+                    <label>{field.label}</label>
+                    <select
+                      value={colMapping[field.key]}
+                      onChange={(e) => {
+                        setColMapping((prev) => ({
+                          ...prev,
+                          [field.key]: e.target.value,
+                        }));
+                        setStructuredPreview(null);
+                      }}
+                      disabled={extractingPreview || analyzing}
+                    >
+                      <option value="">Not available / None</option>
+                      {uploadData.columns.map((col) => (
+                        <option key={col} value={col}>
+                          {col}
+                        </option>
+                      ))}
+                    </select>
                   </div>
-                )}
+                ))}
               </div>
 
               {uploadData.preview_rows?.length > 0 && (
@@ -535,12 +592,14 @@ export default function BulkReviewAnalysis({ api }) {
                   <table className="bulk-table">
                     <thead>
                       <tr>
-                        <th>#</th>
+                        <th>Row</th>
                         {uploadData.columns.map((col) => (
                           <th
                             key={col}
                             className={
-                              col === selectedColumn ? "selected-col-header" : ""
+                              col === colMapping.review_column
+                                ? "selected-col-header"
+                                : ""
                             }
                           >
                             {col}
@@ -567,86 +626,181 @@ export default function BulkReviewAnalysis({ api }) {
               )}
             </>
           ) : (
-            <>
-              <div className="pdf-toolbar">
-                <span className="subtle-tag">
-                  {editedReviews.length} review(s) queued
-                </span>
-                <button
-                  type="button"
-                  className="secondary-button"
-                  onClick={handleAddPdfReview}
-                  disabled={analyzing}
-                >
-                  <Plus size={15} />
-                  Add Review Segment
-                </button>
-              </div>
-              <div className="pdf-review-list">
-                {editedReviews.map((item, idx) => (
-                  <div key={idx} className="pdf-review-item">
-                    <div className="pdf-review-meta">
-                      <span>
-                        Review #{idx + 1} &bull; Page {item.page}
-                      </span>
-                      <span className="method-pill">
-                        {item.extraction_method.toUpperCase()}
-                      </span>
-                      <button
-                        type="button"
-                        className="icon-delete-btn"
-                        aria-label={`Remove review ${idx + 1}`}
-                        onClick={() => handleDeletePdfReview(idx)}
-                        disabled={analyzing}
-                      >
-                        <Trash2 size={14} />
-                      </button>
+            <div className="pdf-preview-split">
+              <div>
+                <h3 className="sub-section-title">
+                  Extracted Product Sections ({editedProducts.length})
+                </h3>
+                <div className="pdf-products-edit-list">
+                  {editedProducts.map((prod, idx) => (
+                    <div key={idx} className="pdf-edit-card">
+                      <div className="pdf-edit-header">
+                        <span>
+                          Section #{idx + 1} &bull; Page(s):{" "}
+                          {(prod.pages || [1]).join(", ")}
+                        </span>
+                        <span className="method-pill">
+                          {prod.price_extraction_status}
+                        </span>
+                      </div>
+                      <div className="pdf-edit-fields">
+                        <input
+                          type="text"
+                          value={prod.product_name}
+                          onChange={(e) =>
+                            setEditedProducts((prev) =>
+                              prev.map((p, i) =>
+                                i === idx ? { ...p, product_name: e.target.value } : p
+                              )
+                            )
+                          }
+                          placeholder="Product Name"
+                        />
+                        <input
+                          type="text"
+                          value={prod.price}
+                          onChange={(e) =>
+                            setEditedProducts((prev) =>
+                              prev.map((p, i) =>
+                                i === idx ? { ...p, price: e.target.value } : p
+                              )
+                            )
+                          }
+                          placeholder="Price"
+                        />
+                        <input
+                          type="text"
+                          value={prod.rating}
+                          onChange={(e) =>
+                            setEditedProducts((prev) =>
+                              prev.map((p, i) =>
+                                i === idx ? { ...p, rating: e.target.value } : p
+                              )
+                            )
+                          }
+                          placeholder="Customer Rating"
+                        />
+                      </div>
                     </div>
-                    <textarea
-                      rows={2}
-                      value={item.text}
-                      onChange={(e) =>
-                        handleReviewTextEdit(idx, e.target.value)
-                      }
-                      disabled={analyzing}
-                      placeholder="Review text..."
-                    />
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
-            </>
+
+              <div>
+                <div className="pdf-toolbar">
+                  <h3 className="sub-section-title">
+                    Extracted Reviews ({editedReviews.length})
+                  </h3>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() =>
+                      setEditedReviews((prev) => [
+                        ...prev,
+                        {
+                          row_index: prev.length + 1,
+                          section_index: 0,
+                          product_name:
+                            editedProducts[0]?.product_name ||
+                            "Unknown Product (Not available in uploaded file)",
+                          original_review: "",
+                          source: { filename: uploadData.filename, page: 1 },
+                        },
+                      ])
+                    }
+                  >
+                    <Plus size={14} />
+                    Add Review
+                  </button>
+                </div>
+                <div className="pdf-review-list">
+                  {editedReviews.map((rev, idx) => (
+                    <div key={idx} className="pdf-review-item">
+                      <div className="pdf-review-meta">
+                        <span>
+                          Review #{idx + 1} &bull; {rev.product_name} &bull; Page{" "}
+                          {rev.source?.page || 1}
+                        </span>
+                        <button
+                          type="button"
+                          className="icon-delete-btn"
+                          onClick={() =>
+                            setEditedReviews((prev) =>
+                              prev.filter((_, i) => i !== idx)
+                            )
+                          }
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                      <textarea
+                        rows={2}
+                        value={rev.original_review}
+                        onChange={(e) =>
+                          setEditedReviews((prev) =>
+                            prev.map((r, i) =>
+                              i === idx
+                                ? { ...r, original_review: e.target.value }
+                                : r
+                            )
+                          )
+                        }
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
           )}
 
-          {/* C. Analysis Controls */}
-          <div className="analysis-actions-bar">
-            <div className="analysis-hint">
-              <Info size={16} />
-              <span>
-                Uses the existing TF-IDF vectorizer and Logistic Regression
-                classifier. Confidence reflects predicted class probability, not
-                guaranteed accuracy.
-              </span>
+          {stages.length > 0 && (
+            <div className="stages-grid" style={{ marginTop: 18 }}>
+              {stages.map((st, idx) => (
+                <div
+                  key={st.id}
+                  className={`stage-card ${getStageBadgeClass(st.status)}`}
+                >
+                  <div className="stage-top">
+                    <span>Stage {idx + 1}</span>
+                    {st.status === "Completed" ? (
+                      <CheckCircle2 size={14} />
+                    ) : st.status === "Processing" ? (
+                      <LoaderCircle size={14} className="spin" />
+                    ) : st.status === "Partially completed" ? (
+                      <AlertTriangle size={14} />
+                    ) : st.status === "Failed" ? (
+                      <AlertCircle size={14} />
+                    ) : (
+                      <Clock size={14} />
+                    )}
+                  </div>
+                  <strong>{st.label}</strong>
+                  <span className="stage-status-label">{st.status}</span>
+                </div>
+              ))}
             </div>
+          )}
+
+          <div className="analysis-actions-bar">
+            <span className="analysis-hint">
+              Runs deterministic Product, Price, Rating &amp; Review extraction
+              strictly on your uploaded file before sentiment prediction.
+            </span>
             <button
               type="button"
-              className="primary-button analyze-btn"
-              onClick={handleAnalyze}
-              disabled={
-                analyzing ||
-                uploading ||
-                (uploadData.file_type !== "pdf" && !selectedColumn) ||
-                (uploadData.file_type === "pdf" && editedReviews.length === 0)
-              }
+              className="primary-button"
+              onClick={handleRunAgentExtraction}
+              disabled={extractingPreview || analyzing || uploading}
             >
-              {analyzing ? (
+              {extractingPreview ? (
                 <>
-                  <LoaderCircle size={17} className="spin" />
-                  Analyzing Reviews...
+                  <LoaderCircle size={16} className="spin" />
+                  Running Product Intelligence Agent...
                 </>
               ) : (
                 <>
-                  <Play size={16} />
-                  Analyze Reviews
+                  <Bot size={16} />
+                  Run Product Intelligence Agent
                 </>
               )}
             </button>
@@ -654,26 +808,134 @@ export default function BulkReviewAnalysis({ api }) {
         </section>
       )}
 
-      {/* D, E, F, G: Results Dashboard, Charts, Table, Downloads */}
-      {analysisResult && summary && (
+      {/* Step 4 & Step 5: Structured Extracted Product Dataset + Analyse Extracted Reviews */}
+      {structuredPreview && (
+        <section className="panel bulk-section">
+          <div className="panel-heading">
+            <div>
+              <h2>Step 4 &amp; 5: Verify Extracted Product Dataset &amp; Analyse Reviews</h2>
+              <p>
+                {structuredPreview.counts.total_records} records &bull;{" "}
+                {structuredPreview.counts.products_identified} product(s) &bull;{" "}
+                {structuredPreview.counts.valid_reviews} valid review(s) &bull;{" "}
+                {structuredPreview.counts.skipped_reviews} skipped/empty
+              </p>
+            </div>
+            <button
+              type="button"
+              className="primary-button"
+              onClick={handleAnalyseExtractedReviews}
+              disabled={analyzing || extractingPreview}
+            >
+              {analyzing ? (
+                <>
+                  <LoaderCircle size={16} className="spin" />
+                  Analysing Extracted Reviews...
+                </>
+              ) : (
+                <>
+                  <Play size={16} />
+                  Analyse Extracted Reviews
+                </>
+              )}
+            </button>
+          </div>
+
+          <div className="bulk-table-wrap">
+            <table className="bulk-table">
+              <thead>
+                <tr>
+                  <th>ProductName</th>
+                  <th>ProductPrice</th>
+                  <th>ProductRating</th>
+                  <th>ProductReview</th>
+                  <th>SourceReference</th>
+                  <th>ExtractionStatus</th>
+                </tr>
+              </thead>
+              <tbody>
+                {paginatedPreviewRows.map((row) => (
+                  <tr key={row.row_index}>
+                    <td>{row.ProductName}</td>
+                    <td>{row.ProductPrice}</td>
+                    <td>{row.ProductRating}</td>
+                    <td className="review-text-cell">{row.ProductReview}</td>
+                    <td className="source-cell">{row.SourceReference}</td>
+                    <td>
+                      <span
+                        className={`status-pill ${
+                          row.is_valid ? "ok" : "skipped"
+                        }`}
+                      >
+                        {row.ExtractionStatus}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {totalPreviewPages > 1 && (
+            <div className="pagination-bar">
+              <span>
+                Page {safePreviewPage} of {totalPreviewPages}
+              </span>
+              <div className="pagination-buttons">
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={safePreviewPage <= 1}
+                  onClick={() => setPreviewPage((p) => Math.max(1, p - 1))}
+                >
+                  <ChevronLeft size={15} />
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={safePreviewPage >= totalPreviewPages}
+                  onClick={() =>
+                    setPreviewPage((p) => Math.min(totalPreviewPages, p + 1))
+                  }
+                >
+                  Next
+                  <ChevronRight size={15} />
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Step 6 & Step 7: Final Results, Product Filtering, Charts, and Downloads */}
+      {analysisResult && dashboard && (
         <>
           <div className="bulk-results-header">
             <div>
-              <h2>Analysis Results</h2>
+              <h2>Step 6 &amp; 7: Analysis Results &amp; Reports</h2>
               <p>
-                File: <strong>{analysisResult.filename}</strong> &bull; Status:{" "}
-                <strong>{summary.processing_status}</strong>
+                File: <strong>{analysisResult.filename}</strong>
               </p>
             </div>
             <div className="download-group">
               <button
                 type="button"
                 className="secondary-button"
-                onClick={() => handleDownload("csv")}
+                onClick={() => handleDownload("products_csv")}
                 disabled={!!downloadingFormat}
               >
                 <Download size={15} />
-                {downloadingFormat === "csv" ? "Exporting..." : "Download CSV"}
+                Products CSV
+              </button>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => handleDownload("predictions_csv")}
+                disabled={!!downloadingFormat}
+              >
+                <Download size={15} />
+                Review Predictions CSV
               </button>
               <button
                 type="button"
@@ -682,9 +944,7 @@ export default function BulkReviewAnalysis({ api }) {
                 disabled={!!downloadingFormat}
               >
                 <Download size={15} />
-                {downloadingFormat === "xlsx"
-                  ? "Exporting..."
-                  : "Download Excel"}
+                Excel Report
               </button>
               <button
                 type="button"
@@ -693,9 +953,7 @@ export default function BulkReviewAnalysis({ api }) {
                 disabled={!!downloadingFormat}
               >
                 <Download size={15} />
-                {downloadingFormat === "pdf"
-                  ? "Generating..."
-                  : "Download PDF Report"}
+                PDF Intelligence Report
               </button>
             </div>
           </div>
@@ -703,13 +961,25 @@ export default function BulkReviewAnalysis({ api }) {
           <div className="stats-grid">
             <div className="stat-card">
               <div className="stat-icon blue">
+                <Package />
+              </div>
+              <div className="stat-label">Products Identified</div>
+              <div className="stat-value">{dashboard.identified_products}</div>
+              <div className="stat-note">
+                {dashboard.products_with_prices} with price &bull;{" "}
+                {dashboard.products_with_ratings} with rating
+              </div>
+            </div>
+
+            <div className="stat-card">
+              <div className="stat-icon purple">
                 <MessageSquare />
               </div>
-              <div className="stat-label">Total Uploaded Records</div>
-              <div className="stat-value">{summary.total_records}</div>
+              <div className="stat-label">Reviews Analysed</div>
+              <div className="stat-value">{dashboard.valid_reviews}</div>
               <div className="stat-note">
-                {summary.valid_analyzed} analyzed &bull;{" "}
-                {summary.skipped_or_invalid} skipped
+                {dashboard.total_extracted_reviews} total &bull; {skippedTotal}{" "}
+                skipped
               </div>
             </div>
 
@@ -718,10 +988,8 @@ export default function BulkReviewAnalysis({ api }) {
                 <TrendingUp />
               </div>
               <div className="stat-label">Positive Reviews</div>
-              <div className="stat-value">{summary.positive_count}</div>
-              <div className="stat-note">
-                {summary.positive_percentage}% of analyzed reviews
-              </div>
+              <div className="stat-value">{dashboard.total_positive}</div>
+              <div className="stat-note">ML sentiment prediction</div>
             </div>
 
             <div className="stat-card">
@@ -729,21 +997,8 @@ export default function BulkReviewAnalysis({ api }) {
                 <TrendingDown />
               </div>
               <div className="stat-label">Negative Reviews</div>
-              <div className="stat-value">{summary.negative_count}</div>
-              <div className="stat-note">
-                {summary.negative_percentage}% of analyzed reviews
-              </div>
-            </div>
-
-            <div className="stat-card">
-              <div className="stat-icon purple">
-                <CheckCircle2 />
-              </div>
-              <div className="stat-label">Avg. Prediction Confidence</div>
-              <div className="stat-value">{summary.average_confidence}%</div>
-              <div className="stat-note">
-                {summary.duplicate_count} duplicate(s) retained
-              </div>
+              <div className="stat-value">{dashboard.total_negative}</div>
+              <div className="stat-note">ML sentiment prediction</div>
             </div>
           </div>
 
@@ -752,34 +1007,33 @@ export default function BulkReviewAnalysis({ api }) {
               <ShieldAlert size={19} />
             </div>
             <div>
-              <strong>Uploaded Dataset Predictions vs. Model Accuracy</strong>
+              <strong>Uploaded File Data vs. Model Predictions</strong>
               <p>
-                These percentages summarize predictions on your uploaded file
-                and are not model evaluation accuracy metrics (see Model
-                Performance for test-set evaluation metrics).
+                Product names, prices, and customer ratings come strictly from
+                your uploaded file. Positive/Negative counts and confidence
+                scores are generated by the existing TF-IDF + Logistic
+                Regression model and are not model test-set accuracy.
               </p>
             </div>
           </div>
 
-          {/* E. Recharts Visualizations */}
           <div className="bulk-charts-grid">
             <section className="panel">
               <div className="panel-heading">
                 <div>
-                  <h2>Positive vs Negative Share</h2>
-                  <p>Sentiment ratio across valid analyzed reviews</p>
+                  <h2>Overall Sentiment Share</h2>
+                  <p>Across all valid analysed reviews</p>
                 </div>
-                <span className="subtle-tag">{summary.valid_analyzed} valid</span>
               </div>
               {pieData.length > 0 ? (
-                <ResponsiveContainer width="100%" height={260}>
+                <ResponsiveContainer width="100%" height={250}>
                   <PieChart>
                     <Pie
                       data={pieData}
                       dataKey="value"
                       nameKey="name"
                       innerRadius={60}
-                      outerRadius={92}
+                      outerRadius={90}
                       paddingAngle={4}
                     >
                       {pieData.map((entry) => (
@@ -798,69 +1052,162 @@ export default function BulkReviewAnalysis({ api }) {
                   </PieChart>
                 </ResponsiveContainer>
               ) : (
-                <div className="bulk-empty-chart">No valid predictions to chart.</div>
+                <div className="bulk-empty-chart">No valid reviews to chart.</div>
               )}
             </section>
 
             <section className="panel">
               <div className="panel-heading">
                 <div>
-                  <h2>Record Breakdown</h2>
-                  <p>Positive, negative, and skipped/invalid counts</p>
-                </div>
-                <BarChart3 size={18} className="muted-icon" />
-              </div>
-              <ResponsiveContainer width="100%" height={260}>
-                <BarChart data={barData}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#eef0f6" />
-                  <XAxis dataKey="name" tick={{ fontSize: 12 }} />
-                  <YAxis allowDecimals={false} tick={{ fontSize: 12 }} />
-                  <Tooltip />
-                  <Bar dataKey="count" fill="#5669dc" radius={[6, 6, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </section>
-
-            <section className="panel bulk-chart-full">
-              <div className="panel-heading">
-                <div>
-                  <h2>Confidence Distribution</h2>
-                  <p>
-                    Distribution of model class-probability confidence across
-                    analyzed reviews
-                  </p>
+                  <h2>Product-wise Sentiment Distribution</h2>
+                  <p>Positive vs. negative counts per identified product</p>
                 </div>
               </div>
-              <ResponsiveContainer width="100%" height={240}>
-                <BarChart data={summary.confidence_distribution}>
+              <ResponsiveContainer width="100%" height={250}>
+                <BarChart data={productBarData}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#eef0f6" />
-                  <XAxis dataKey="range" tick={{ fontSize: 12 }} />
-                  <YAxis allowDecimals={false} tick={{ fontSize: 12 }} />
+                  <XAxis dataKey="name" tick={{ fontSize: 11 }} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
                   <Tooltip />
-                  <Bar dataKey="count" fill="#8b66c7" radius={[6, 6, 0, 0]} />
+                  <Legend />
+                  <Bar dataKey="Positive" fill="#16a37a" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="Negative" fill="#ef6262" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </section>
           </div>
 
-          {/* F. Results Table */}
+          {/* Product-level Filter & Detail View */}
           <section className="panel bulk-section">
-            <div className="panel-heading">
+            <div className="panel-heading product-select-header">
               <div>
-                <h2>Detailed Prediction Results</h2>
-                <p>
-                  Showing {paginatedRows.length} of {filteredResults.length}{" "}
-                  matching record(s)
-                </p>
+                <h2>Product-Level Details &amp; Review Predictions</h2>
+                <p>Filter by product, sentiment, status, or keyword</p>
               </div>
+              <select
+                className="product-selector"
+                value={selectedProductName}
+                onChange={(e) => {
+                  setSelectedProductName(e.target.value);
+                  setCurrentPage(1);
+                }}
+              >
+                <option value="ALL">
+                  All Products ({analysisResult.products.length})
+                </option>
+                {analysisResult.products.map((p) => (
+                  <option key={p.product_name} value={p.product_name}>
+                    {p.product_name} ({p.valid_reviews} analysed)
+                  </option>
+                ))}
+              </select>
             </div>
+
+            {selectedProduct && (
+              <>
+                <div className="product-detail-cards">
+                  <div className="detail-box">
+                    <h4>
+                      <Package size={15} /> Product Info
+                    </h4>
+                    <div className="detail-row">
+                      <span>Name</span>
+                      <strong>{selectedProduct.product_name}</strong>
+                    </div>
+                    <div className="detail-row">
+                      <span>ID / ASIN</span>
+                      <strong>{selectedProduct.product_id}</strong>
+                    </div>
+                    <div className="detail-row">
+                      <span>Description</span>
+                      <strong>{selectedProduct.description}</strong>
+                    </div>
+                  </div>
+                  <div className="detail-box">
+                    <h4>
+                      <Tag size={15} /> Price &amp; Rating (File)
+                    </h4>
+                    <div className="detail-row">
+                      <span>Price</span>
+                      <strong>
+                        {selectedProduct.price} ({selectedProduct.currency})
+                      </strong>
+                    </div>
+                    <div className="detail-row">
+                      <span>
+                        <Star size={12} /> Customer Rating
+                      </span>
+                      <strong>{selectedProduct.customer_rating}</strong>
+                    </div>
+                    <div className="detail-row">
+                      <span>Avg. ML Confidence</span>
+                      <strong>{selectedProduct.average_confidence}%</strong>
+                    </div>
+                  </div>
+                  <div className="detail-box">
+                    <h4>
+                      <Bot size={15} /> Sentiment Breakdown
+                    </h4>
+                    <div className="detail-row">
+                      <span>Analysed / Total</span>
+                      <strong>
+                        {selectedProduct.valid_reviews} /{" "}
+                        {selectedProduct.total_reviews}
+                      </strong>
+                    </div>
+                    <div className="detail-row">
+                      <span>Positive</span>
+                      <strong>
+                        {selectedProduct.positive_reviews} (
+                        {selectedProduct.positive_percentage}%)
+                      </strong>
+                    </div>
+                    <div className="detail-row">
+                      <span>Negative</span>
+                      <strong>
+                        {selectedProduct.negative_reviews} (
+                        {selectedProduct.negative_percentage}%)
+                      </strong>
+                    </div>
+                  </div>
+                </div>
+
+                {selectedProduct.feedback_themes?.length > 0 && (
+                  <div className="themes-section">
+                    <h3 className="sub-section-title">
+                      Feedback Themes (Supported by Actual Reviews)
+                    </h3>
+                    <div className="themes-grid">
+                      {selectedProduct.feedback_themes.map((t) => (
+                        <div key={t.theme} className="theme-card">
+                          <div className="theme-header">
+                            <strong>{t.theme}</strong>
+                            <span className="subtle-tag">
+                              {t.mention_count} mention(s)
+                            </span>
+                          </div>
+                          <div className="theme-counts">
+                            <span className="pos-text">
+                              +{t.positive_mentions} positive
+                            </span>
+                            <span className="neg-text">
+                              -{t.negative_mentions} negative
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
 
             <div className="table-controls">
               <div className="search-box">
                 <Search size={15} />
                 <input
                   type="text"
-                  placeholder="Search original or cleaned review..."
+                  placeholder="Search product, original review, or cleaned review..."
                   value={searchQuery}
                   onChange={(e) => {
                     setSearchQuery(e.target.value);
@@ -889,8 +1236,8 @@ export default function BulkReviewAnalysis({ api }) {
                 }}
               >
                 <option value="all">All Statuses</option>
-                <option value="analyzed">Analyzed</option>
-                <option value="skipped">Skipped / Failed</option>
+                <option value="analyzed">Analysed</option>
+                <option value="skipped">Skipped / Invalid</option>
               </select>
             </div>
 
@@ -899,18 +1246,20 @@ export default function BulkReviewAnalysis({ api }) {
                 <thead>
                   <tr>
                     <th>#</th>
+                    <th>Product</th>
                     <th>Original Review</th>
                     <th>Preprocessed Review</th>
-                    <th>Predicted Sentiment</th>
+                    <th>Sentiment</th>
                     <th>Confidence</th>
-                    <th>Record Status</th>
+                    <th>Status</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {paginatedRows.length > 0 ? (
-                    paginatedRows.map((row) => (
+                  {paginatedResults.length > 0 ? (
+                    paginatedResults.map((row) => (
                       <tr key={row.row_index}>
                         <td>{row.row_index}</td>
+                        <td>{row.product_name}</td>
                         <td className="review-text-cell">
                           {row.original_review || "—"}
                         </td>
@@ -941,16 +1290,13 @@ export default function BulkReviewAnalysis({ api }) {
                           >
                             {row.status}
                           </span>
-                          {row.is_duplicate && (
-                            <span className="dup-pill">Duplicate</span>
-                          )}
                         </td>
                       </tr>
                     ))
                   ) : (
                     <tr>
-                      <td colSpan={6} className="empty-table-row">
-                        No records match your current search or filter criteria.
+                      <td colSpan={7} className="empty-table-row">
+                        No records match your current filters.
                       </td>
                     </tr>
                   )}

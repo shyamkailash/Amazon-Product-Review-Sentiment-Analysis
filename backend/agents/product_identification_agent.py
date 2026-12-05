@@ -21,6 +21,7 @@ PRODUCT_NAME_KEYWORDS = [
 
 PRODUCT_ID_KEYWORDS = [
     "asin",
+    "asins",
     "product_id",
     "item_id",
     "sku",
@@ -70,11 +71,13 @@ def detect_csv_product_columns(df: pd.DataFrame) -> Dict[str, Any]:
     desc_candidates: List[Tuple[float, str]] = []
 
     for col in df.columns:
-        s_name = _score_column(col, df[col], PRODUCT_NAME_KEYWORDS, prefer_short=True)
+        cl = col.lower().strip()
+        if not cl.startswith("reviews.") and "url" not in cl:
+            s_name = _score_column(col, df[col], PRODUCT_NAME_KEYWORDS, prefer_short=True)
+            if s_name > 0:
+                name_candidates.append((s_name, col))
         s_id = _score_column(col, df[col], PRODUCT_ID_KEYWORDS, prefer_short=True)
         s_desc = _score_column(col, df[col], DESCRIPTION_KEYWORDS, prefer_short=False)
-        if s_name > 0:
-            name_candidates.append((s_name, col))
         if s_id > 0:
             id_candidates.append((s_id, col))
         if s_desc > 0:
