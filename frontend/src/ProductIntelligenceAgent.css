@@ -1,0 +1,273 @@
+.agent-page {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.agent-alert {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 16px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.agent-alert.error {
+  color: #b4232c;
+  background: #fff1f2;
+  border: 1px solid #fecdd3;
+}
+
+.agent-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 30px 20px;
+  border: 2px dashed #cfd6ea;
+  border-radius: 12px;
+  background: #f9faff;
+  text-align: center;
+  transition: 0.2s ease;
+}
+
+.agent-dropzone.drag-active {
+  border-color: #5669dc;
+  background: #eef1ff;
+}
+
+.stages-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.stage-card {
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid #e6e9f2;
+  background: #f8f9fd;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.stage-card.completed {
+  border-color: #bcebd7;
+  background: #effcf6;
+  color: #12805c;
+}
+
+.stage-card.processing {
+  border-color: #c7d2fe;
+  background: #eef2ff;
+  color: #4356c8;
+}
+
+.stage-card.partial {
+  border-color: #fde68a;
+  background: #fffbeb;
+  color: #b45309;
+}
+
+.stage-card.failed {
+  border-color: #fecdd3;
+  background: #fff1f2;
+  color: #b4232c;
+}
+
+.stage-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.stage-card strong {
+  font-size: 12px;
+  color: #252b40;
+}
+
+.stage-status-label {
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.csv-mapping-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.mapping-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mapping-field label {
+  font-size: 11px;
+  font-weight: 600;
+  color: #454d66;
+}
+
+.mapping-field select,
+.product-selector {
+  padding: 9px 11px;
+  border: 1px solid #d9dfee;
+  border-radius: 8px;
+  background: #fff;
+  color: #252b40;
+  font-size: 12px;
+  font-family: inherit;
+}
+
+.pdf-preview-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.sub-section-title {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #30364b;
+}
+
+.pdf-products-edit-list {
+  display: grid;
+  gap: 10px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.pdf-edit-card {
+  padding: 12px;
+  border: 1px solid #e6e9f2;
+  border-radius: 10px;
+  background: #fafbfe;
+}
+
+.pdf-edit-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 600;
+  color: #4a536d;
+  margin-bottom: 8px;
+}
+
+.pdf-edit-fields {
+  display: grid;
+  gap: 8px;
+}
+
+.pdf-edit-fields input {
+  padding: 8px 10px;
+  border: 1px solid #dce1ef;
+  border-radius: 7px;
+  font-size: 12px;
+  font-family: inherit;
+}
+
+.agent-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.product-select-header {
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.product-detail-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.detail-box {
+  padding: 15px;
+  border: 1px solid #e7eaf3;
+  border-radius: 10px;
+  background: #fafbfe;
+}
+
+.detail-box h4 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: #30364b;
+}
+
+.themes-section {
+  margin-bottom: 18px;
+}
+
+.themes-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.theme-card {
+  padding: 11px 13px;
+  border: 1px solid #e6e9f2;
+  border-radius: 9px;
+  background: #fff;
+}
+
+.theme-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.theme-counts {
+  display: flex;
+  gap: 10px;
+  margin-top: 6px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.pos-text {
+  color: #16a37a;
+}
+
+.neg-text {
+  color: #ef6262;
+}
+
+.source-cell {
+  white-space: nowrap;
+  font-size: 11px;
+  color: #7b8398;
+}
+
+@media (max-width: 1100px) {
+  .stages-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .product-detail-cards,
+  .csv-mapping-grid,
+  .pdf-preview-split,
+  .themes-grid,
+  .agent-kpi-grid {
+    grid-template-columns: 1fr;
+  }
+}

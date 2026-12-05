@@ -18,6 +18,7 @@ import {
   Menu,
   X,
   FileSpreadsheet,
+  Bot,
 } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -34,6 +35,7 @@ import {
 } from "recharts";
 import "./App.css";
 import BulkReviewAnalysis from "./BulkReviewAnalysis";
+import ProductIntelligenceAgent from "./ProductIntelligenceAgent";
 
 const API = axios.create({
   baseURL: "http://127.0.0.1:8000",
@@ -44,6 +46,7 @@ const navigation = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
   { id: "analyzer", label: "Sentiment Analyzer", icon: ScanSearch },
   { id: "bulk", label: "Bulk Review Analysis", icon: FileSpreadsheet },
+  { id: "agent", label: "Product Intelligence Agent", icon: Bot },
   { id: "analytics", label: "Review Analytics", icon: ChartNoAxesCombined },
   { id: "performance", label: "Model Performance", icon: BrainCircuit },
 ];
@@ -627,6 +630,7 @@ function App() {
     overview: "Overview",
     analyzer: "Sentiment Analyzer",
     bulk: "Bulk Review Analysis",
+    agent: "Product Intelligence Agent",
     analytics: "Review Analytics",
     performance: "Model Performance",
   };
@@ -741,6 +745,7 @@ function App() {
           {activePage === "overview" && renderOverview()}
           {activePage === "analyzer" && renderAnalyzer()}
           {activePage === "bulk" && <BulkReviewAnalysis api={API} />}
+          {activePage === "agent" && <ProductIntelligenceAgent api={API} />}
           {activePage === "analytics" && renderAnalytics()}
           {activePage === "performance" && renderPerformance()}
         </div>
